@@ -21,15 +21,16 @@ import { Scene } from '../libs/scene_multi_shader.js';
 import { randomColor } from '../libs/color.ts';
 import { Object3DProgram } from '../libs/object3d_multi_shader.ts';
 import { Camera3D } from '../libs/camera3d.ts';
+import { Light3D } from '../libs/light3d.ts';
 import { cubeFaceColors } from '../libs/shapes.ts';
 
 // Functions and arrays for the communication with the API
-import { agents, obstacles, initAgentsModel,
-         update, getAgents, getObstacles } from '../libs/api_connection.js';
+import { agents, obstacles, cityTiles, streetCars, initAgentsModel,
+         update, getAgents, getCityMap } from '../libs/api_connection.js';
 
 // Define the shader code, using GLSL 3.00
-import vsColorGLSL from '../assets/shaders/vs_color.glsl?raw';
-import fsColorGLSL from '../assets/shaders/fs_color.glsl?raw';
+import vsPhongGLSL from '../assets/shaders/vs_phong.glsl?raw';
+import fsPhongGLSL from '../assets/shaders/fs_phong.glsl?raw';
 
 class APIConnectionScene extends Scene {
 
@@ -47,28 +48,37 @@ class APIConnectionScene extends Scene {
     // Duration of the animation in milliseconds
     camera: Camera3D;
     object: Object3DProgram;
+    light: Light3D;
     elapsed: number = 0;
 
     constructor(gl: WebGL2RenderingContext) {
         super(gl, {
-            color: {vs: vsColorGLSL, fs: fsColorGLSL},
+            phong: {vs: vsPhongGLSL, fs: fsPhongGLSL},
         });
 
         // Configure the camera for this scene
         this.camera = new Camera3D(
             0,              // ID
-            10,             // Distance to target
+            45,             // Distance to target
             4,              // Azimut
             0.8,              // Elevation
             [0, 0, 10],
             [0, 0, 0]);
         // Place the camera in a different position, where it can view the scene
-        this.camera.panOffset = [0, 8, 0];
+        this.camera.panOffset = [17, 0, 17];
         // Make the camera respond to keyboard events
         this.camera.setupControls();
 
+        this.light = new Light3D(
+            0,
+            [17, 22, 17],
+            [0.35, 0.35, 0.35, 1],
+            [0.8, 0.8, 0.8, 1],
+            [0.25, 0.25, 0.25, 1],
+        );
+
         // Create a base cube object to be replicated in the scene
-        this.object = this.addObject('cube', 'color', cubeFaceColors(0.5), randomColor());
+        this.object = this.addObject('cube', 'phong', cubeFaceColors(0.5), randomColor());
     }
 
     prepareObject(object: Object3DProgram, viewProjectionMatrix: Mat4): void {
@@ -128,6 +138,10 @@ class APIConnectionScene extends Scene {
         // Scene uniforms
         const globalUniforms = {
             u_viewWorldPosition: this.camera.posArray,
+            u_lightWorldPosition: this.light.posArray,
+            u_ambientLight: this.light.ambient,
+            u_diffuseLight: this.light.diffuse,
+            u_specularLight: this.light.specular,
         }
         // Set the global uniforms for all the programs used
         for (const [_name, program] of this.programs) {
@@ -140,6 +154,8 @@ class APIConnectionScene extends Scene {
         const viewProjectionMatrix = this.camera.setupViewProjection(gl);
 
         this.renderObstacles(viewProjectionMatrix, deltaTime);
+        this.renderCityMap(viewProjectionMatrix);
+        this.renderStreetCars(viewProjectionMatrix);
         this.renderAgents(viewProjectionMatrix, deltaTime);
 
         // Update the scene after the elapsed duration
@@ -173,6 +189,18 @@ class APIConnectionScene extends Scene {
 
     }
 
+    renderCityMap(viewProjectionMatrix: Mat4): void {
+        for (const tile of cityTiles) {
+            this.prepareObject(tile, viewProjectionMatrix);
+        }
+    }
+
+    renderStreetCars(viewProjectionMatrix: Mat4): void {
+        for (const car of streetCars) {
+            this.prepareObject(car, viewProjectionMatrix);
+        }
+    }
+
     // Setup UI controls to transform the object
     setupUI() {
         const gui = new GUI();
@@ -203,8 +231,8 @@ async function main(): Promise<number> {
     await initAgentsModel();
 
     // Get the agents and obstacles
+    await getCityMap(scene, 'cube');
     await getAgents(scene, 'cube');
-    await getObstacles(scene, 'cube');
 
     scene.setupUI();
     scene.draw(0);

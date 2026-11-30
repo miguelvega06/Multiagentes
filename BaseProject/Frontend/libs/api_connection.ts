@@ -18,6 +18,8 @@ const agent_server_uri = "http://localhost:8585/";
 // Initialize arrays to store agents and obstacles
 export const agents: Object3DProgram[] = [];
 export const obstacles: Object3DProgram[] = [];
+export const cityTiles: Object3DProgram[] = [];
+export const streetCars: Object3DProgram[] = [];
 
 // Define the data object to send to the server
 const initData = {
@@ -51,6 +53,74 @@ export async function initAgentsModel() {
     } catch (error) {
         // Log any errors that occur during the request
         console.log(error);
+    }
+}
+
+/** Fetch the static map and create one colored tile for each map character. */
+export async function getCityMap(scene: Scene, name: string) {
+    const response = await fetch(agent_server_uri + "getMap");
+    if (!response.ok) {
+        throw new Error(`Could not load city map (${response.status})`);
+    }
+
+    const result: { rows: string[]; width: number; height: number } = await response.json();
+    const tileColors: Record<string, [number, number, number, number]> = {
+        '^': [0.24, 0.25, 0.28, 1],
+        'v': [0.24, 0.25, 0.28, 1],
+        '<': [0.24, 0.25, 0.28, 1],
+        '>': [0.24, 0.25, 0.28, 1],
+        '#': [0.38, 0.43, 0.35, 1],
+        'S': [0.85, 0.18, 0.14, 1],
+        's': [0.18, 0.72, 0.28, 1],
+        'D': [0.95, 0.72, 0.18, 1],
+    };
+
+    result.rows.forEach((row, rowIndex) => {
+        [...row].forEach((symbol, column) => {
+            const tile = scene.duplicateObject(
+                `${name}-${column}-${rowIndex}`,
+                name,
+                tileColors[symbol] ?? [0.22, 0.48, 0.24, 1],
+            );
+            const isBuilding = symbol === '#';
+            const buildingHeight = 2 + ((column * 7 + rowIndex * 11) % 4);
+            tile.transforms.s = isBuilding
+                ? { x: 0.92, y: buildingHeight, z: 0.92 }
+                : { x: 0.98, y: 0.06, z: 0.98 };
+            tile.setPosition(
+                column,
+                isBuilding ? buildingHeight / 2 : 0,
+                result.height - rowIndex - 1,
+            );
+            cityTiles.push(tile);
+        });
+    });
+
+    // Put two temporary cube cars on the first horizontal street in the map.
+    const streetRowIndex = result.rows.findIndex((row) => /[<>].*[<>]/.test(row));
+    if (streetRowIndex >= 0) {
+        const roadColumns = [...result.rows[streetRowIndex]]
+            .map((symbol, column) => ({ symbol, column }))
+            .filter(({ symbol }) => symbol === '<' || symbol === '>')
+            .map(({ column }) => column);
+        const carColumns: number[] = [];
+        for (const column of roadColumns) {
+            if (carColumns.length === 0 || column - carColumns[carColumns.length - 1] >= 3) {
+                carColumns.push(column);
+            }
+            if (carColumns.length === 2) break;
+        }
+
+        carColumns.forEach((column, index) => {
+            const car = scene.duplicateObject(
+                `street-car-${index + 1}`,
+                name,
+                [1, 1, 1, 1],
+            );
+            car.transforms.s = { x: 0.65, y: 0.35, z: 0.42 };
+            car.setPosition(column, 0.2, result.height - streetRowIndex - 1);
+            streetCars.push(car);
+        });
     }
 }
 
