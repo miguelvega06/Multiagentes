@@ -1,0 +1,36 @@
+# MTL file - created by a modified js OBJExporter
+
+newmtl Condenser_Unit
+Tr 0.0000
+illum 1
+Pr 0.5
+Pds 1
+Pl 1
+Ka 1 1 1
+Kd 0.8000028873828265 0.8000028873828265 0.8000028873828265
+Ke 0 0 0
+map_Kd Condenser_Unit.png
+
+newmtl Dark
+Tr 0.0000
+illum 1
+Pr 0.5
+Pds 1
+Pl 1
+Ka 1 1 1
+Kd 0.0014481457182210723 0.0010727754560543963 0.0007641694973665166
+Ke 0 0 0
+
+newmtl Building_Side
+Tr 0.0000
+illum 1
+Pr 1
+Pds 1
+Pl 1
+Ka 1 1 1
+Kd 0.8000028873828265 0.8000028873828265 0.8000028873828265
+Ke 0 0 0
+map_Kd Building_Side.png
+map_Ke Building_Side.png
+map_Pm metalnessMap3.png
+map_Pr metalnessMap3.png
