@@ -1,6 +1,7 @@
 from mesa import Model
 from mesa.discrete_space import OrthogonalMooreGrid
 from .agent import *
+from .city_graph import CityGraph
 import json
 
 
@@ -22,6 +23,11 @@ class CityModel(Model):
 
         self.num_agents = N
         self.traffic_lights = []
+
+        # New cars are added at the spawn points every this many steps
+        self.spawn_interval = 2
+        self.cars_spawned = 0
+        self.cars_arrived = 0
 
         # Load the map file. The map file is a text file where each character represents an agent.
         with open("city_files/2024_base.txt") as baseFile:
@@ -57,8 +63,42 @@ class CityModel(Model):
                     elif col == "D":
                         agent = Destination(self, cell)
 
+            # Street graph used by the cars to plan their routes
+            self.city = CityGraph([line.strip() for line in lines], dataDictionary)
+
+        # Spawn points: the drivable corners of the map, and the destinations
+        # that can be reached from each one
+        self.spawn_points = self.city.corners()
+        self.spawn_destinations = {
+            p: self.city.reachable_destinations(p) for p in self.spawn_points
+        }
+
         self.running = True
+        self.spawn_cars()
+
+    def spawn_cars(self):
+        """
+        Add one car on every free spawn point, with a random destination.
+        Returns how many cars were added.
+        """
+        added = 0
+        for position in self.spawn_points:
+            cell = self.grid[position]
+            if any(isinstance(a, Car) for a in cell.agents):
+                continue
+            destinations = self.spawn_destinations[position]
+            if not destinations:
+                continue
+            Car(self, cell, self.random.choice(destinations))
+            added += 1
+        self.cars_spawned += added
+        return added
 
     def step(self):
         """Advance the model by one step."""
         self.agents.shuffle_do("step")
+
+        # Every few steps add new cars. If none fits, the city is full: stop.
+        if self.steps % self.spawn_interval == 0:
+            if self.spawn_cars() == 0:
+                self.running = False

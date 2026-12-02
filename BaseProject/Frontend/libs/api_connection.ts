@@ -19,7 +19,107 @@ const agent_server_uri = "http://localhost:8585/";
 export const agents: Object3DProgram[] = [];
 export const obstacles: Object3DProgram[] = [];
 export const cityTiles: Object3DProgram[] = [];
-export const streetCars: Object3DProgram[] = [];
+// Traffic lights by cell "x,z", to update their state from the server
+export const trafficLightsByCell = new Map<string, Object3DProgram>();
+
+// Names of the model templates registered in the scene
+export const BUILDING_MODEL = 'building';
+export const TRAFFIC_LIGHT_MODEL = 'trafficLight';
+export const CAR_MODEL = 'car';
+export const BULB_MODEL = 'bulb';
+
+// Bulb above each traffic light, by cell "x,z" (glows red or green)
+export const trafficBulbsByCell = new Map<string, Object3DProgram>();
+
+// Colors for the traffic light states
+const RED_LIGHT: [number, number, number, number] = [1.0, 0.08, 0.05, 1];
+const GREEN_LIGHT: [number, number, number, number] = [0.1, 1.0, 0.25, 1];
+
+// Height of the bulb and of the point light above the street
+const BULB_HEIGHT = 1.35;
+const POINT_LIGHT_HEIGHT = 1.0;
+export const MAX_POINT_LIGHTS = 32;  // must match the shaders
+
+/** Update a traffic light (model + bulb) to the given state. */
+function setTrafficLightState(key: string, green: boolean): void {
+    const model = trafficLightsByCell.get(key);
+    if (model) {
+        model.lightState = green ? 1 : 0;
+    }
+    const bulb = trafficBulbsByCell.get(key);
+    if (bulb) {
+        bulb.color = green ? [...GREEN_LIGHT] : [...RED_LIGHT];
+    }
+}
+
+/*
+ * Arrays for the point light uniforms of the shaders: one red or green
+ * light above every traffic light. intensity scales the light color.
+ */
+export function getTrafficPointLights(intensity: number) {
+    const positions = new Float32Array(MAX_POINT_LIGHTS * 3);
+    const colors = new Float32Array(MAX_POINT_LIGHTS * 4);
+    let count = 0;
+    for (const [key, model] of trafficLightsByCell) {
+        if (count >= MAX_POINT_LIGHTS) break;
+        const [x, z] = key.split(',').map(Number);
+        const color = model.lightState === 1 ? GREEN_LIGHT : RED_LIGHT;
+        positions.set([x, POINT_LIGHT_HEIGHT, z], count * 3);
+        colors.set([color[0] * intensity, color[1] * intensity, color[2] * intensity, 1], count * 4);
+        count++;
+    }
+    return { count, positions, colors };
+}
+
+// Bounding box of each loaded model, used to fit it inside a map cell
+export interface ModelBounds {
+    min: [number, number, number];
+    max: [number, number, number];
+}
+export const modelBounds: Record<string, ModelBounds> = {};
+
+/** Compute and store the bounding box of a model from its vertex positions. */
+export function registerModelBounds(name: string, positions: number[]): void {
+    const min: [number, number, number] = [Infinity, Infinity, Infinity];
+    const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < positions.length; i += 3) {
+        for (let axis = 0; axis < 3; axis++) {
+            min[axis] = Math.min(min[axis], positions[i + axis]);
+            max[axis] = Math.max(max[axis], positions[i + axis]);
+        }
+    }
+    modelBounds[name] = { min, max };
+}
+
+/*
+ * Place a model so that it is centered on the cell (x, z), resting on the
+ * ground, with the given footprint (X/Z) and height (Y) in world units.
+ * Pass footprint = null to scale X/Z with the same factor as Y (keep proportions).
+ */
+function fitModelToCell(
+    object: Object3DProgram,
+    modelName: string,
+    x: number,
+    z: number,
+    footprint: number | null,
+    height: number,
+): void {
+    const bounds = modelBounds[modelName];
+    const size = bounds.max.map((value, axis) => value - bounds.min[axis]);
+    const center = bounds.max.map((value, axis) => (value + bounds.min[axis]) / 2);
+
+    const sy = height / size[1];
+    const sx = footprint === null ? sy : footprint / size[0];
+    const sz = footprint === null ? sy : footprint / size[2];
+
+    object.transforms.s = { x: sx, y: sy, z: sz };
+    // Shift so the model's center is on the cell and its base is at y = 0
+    object.setPosition(
+        x - center[0] * sx,
+        -bounds.min[1] * sy,
+        z - center[2] * sz,
+    );
+}
 
 // Define the data object to send to the server
 const initData = {
@@ -70,58 +170,65 @@ export async function getCityMap(scene: Scene, name: string) {
         '<': [0.24, 0.25, 0.28, 1],
         '>': [0.24, 0.25, 0.28, 1],
         '#': [0.38, 0.43, 0.35, 1],
-        'S': [0.85, 0.18, 0.14, 1],
-        's': [0.18, 0.72, 0.28, 1],
-        'D': [0.95, 0.72, 0.18, 1],
+        // Traffic light cells are just road: the light shows the state
+        'S': [0.24, 0.25, 0.28, 1],
+        's': [0.24, 0.25, 0.28, 1],
     };
 
     result.rows.forEach((row, rowIndex) => {
         [...row].forEach((symbol, column) => {
+            const z = result.height - rowIndex - 1;
+
+            if (symbol === '#' || symbol === 'D') {
+                // Buildings: the textured building model, with a varied height.
+                // Destinations (D) are drawn as buildings too: the cars
+                // "enter" the building when they arrive
+                const buildingHeight = 2 + ((column * 7 + rowIndex * 11) % 4);
+                const building = scene.duplicateObject(
+                    `${BUILDING_MODEL}-${column}-${rowIndex}`,
+                    BUILDING_MODEL,
+                );
+                fitModelToCell(building, BUILDING_MODEL, column, z, 0.92, buildingHeight);
+                cityTiles.push(building);
+                return;
+            }
+
+            // Every other cell gets a flat colored floor tile
             const tile = scene.duplicateObject(
                 `${name}-${column}-${rowIndex}`,
                 name,
                 tileColors[symbol] ?? [0.22, 0.48, 0.24, 1],
             );
-            const isBuilding = symbol === '#';
-            const buildingHeight = 2 + ((column * 7 + rowIndex * 11) % 4);
-            tile.transforms.s = isBuilding
-                ? { x: 0.92, y: buildingHeight, z: 0.92 }
-                : { x: 0.98, y: 0.06, z: 0.98 };
-            tile.setPosition(
-                column,
-                isBuilding ? buildingHeight / 2 : 0,
-                result.height - rowIndex - 1,
-            );
+            tile.transforms.s = { x: 0.98, y: 0.06, z: 0.98 };
+            tile.setPosition(column, 0, z);
             cityTiles.push(tile);
+
+            if (symbol === 'S' || symbol === 's') {
+                // Traffic lights: the model on top of the road tile,
+                // keeping the original proportions
+                const trafficLight = scene.duplicateObject(
+                    `${TRAFFIC_LIGHT_MODEL}-${column}-${rowIndex}`,
+                    TRAFFIC_LIGHT_MODEL,
+                );
+                fitModelToCell(trafficLight, TRAFFIC_LIGHT_MODEL, column, z, null, 1.2);
+                trafficLightsByCell.set(`${column},${z}`, trafficLight);
+                cityTiles.push(trafficLight);
+
+                // A bulb on top that glows with the color of the light
+                const bulb = scene.duplicateObject(
+                    `${BULB_MODEL}-${column}-${rowIndex}`,
+                    BULB_MODEL,
+                );
+                bulb.transforms.s = { x: 0.18, y: 0.18, z: 0.18 };
+                bulb.setPosition(column, BULB_HEIGHT, z);
+                trafficBulbsByCell.set(`${column},${z}`, bulb);
+                cityTiles.push(bulb);
+
+                // Initial state as in the backend: 'S' starts red, 's' green
+                setTrafficLightState(`${column},${z}`, symbol === 's');
+            }
         });
     });
-
-    // Put two temporary cube cars on the first horizontal street in the map.
-    const streetRowIndex = result.rows.findIndex((row) => /[<>].*[<>]/.test(row));
-    if (streetRowIndex >= 0) {
-        const roadColumns = [...result.rows[streetRowIndex]]
-            .map((symbol, column) => ({ symbol, column }))
-            .filter(({ symbol }) => symbol === '<' || symbol === '>')
-            .map(({ column }) => column);
-        const carColumns: number[] = [];
-        for (const column of roadColumns) {
-            if (carColumns.length === 0 || column - carColumns[carColumns.length - 1] >= 3) {
-                carColumns.push(column);
-            }
-            if (carColumns.length === 2) break;
-        }
-
-        carColumns.forEach((column, index) => {
-            const car = scene.duplicateObject(
-                `street-car-${index + 1}`,
-                name,
-                [1, 1, 1, 1],
-            );
-            car.transforms.s = { x: 0.65, y: 0.35, z: 0.42 };
-            car.setPosition(column, 0.2, result.height - streetRowIndex - 1);
-            streetCars.push(car);
-        });
-    }
 }
 
 /*
@@ -139,44 +246,57 @@ export async function getAgents(
         if (response.ok) {
             // Parse the response as JSON
             let result = await response.json();
+            const seen = new Set<string>();
 
-            // Log the agent positions
-            //console.log("getAgents positions: ", result.positions)
+            for (const agent of result.positions) {
+                seen.add(agent.id);
+                const current_agent = agents.find((object3d) => object3d.id == agent.id);
 
-            // Check if the agents array is empty
-            if (agents.length == 0) {
-                // Create new agents and add them to the agents array
-                for (const agent of result.positions) {
-                    const newAgent = scene.duplicateObject(name + agent.id, name, randomColor());
+                if (current_agent === undefined) {
+                    // New car: create it from the model template
+                    const newAgent = scene.duplicateObject(name + agent.id, name);
                     newAgent.id = agent.id;
-                    newAgent.setPosition(agent.x, agent.y, agent.z);
-                    // Store the initial position
-                    newAgent['oldPosArray'] = newAgent.posArray;
+                    newAgent.setPosition(agent.x, 0, agent.z);
+                    // No previous position yet: don't animate from anywhere
+                    newAgent.oldPosArray = newAgent.posArray;
+                    newAgent.direction = [agent.dx ?? 1, agent.dz ?? 0];
                     agents.push(newAgent);
+                } else {
+                    // Existing car: remember where it was, to interpolate
+                    current_agent.oldPosArray = current_agent.posArray;
+                    current_agent.setPosition(agent.x, 0, agent.z);
+                    current_agent.direction = [agent.dx ?? 1, agent.dz ?? 0];
                 }
-                // Log the agents array
-                //console.log("Agents:", agents);
+            }
 
-            } else {
-                // Update the positions of existing agents
-                for (const agent of result.positions) {
-                    const current_agent = agents.find((object3d) => object3d.id == agent.id);
-
-                    // Check if the agent exists in the agents array
-                    if(current_agent != undefined){
-                        // Update the agent's position
-                        current_agent.oldPosArray = current_agent.posArray;
-                        current_agent.setPosition(agent.x, agent.y, agent.z);
-                    }
-
-                    //console.log("OLD: ", current_agent.oldPosArray,
-                    //            " NEW: ", current_agent.posArray);
+            // Cars that are no longer in the server reached their destination
+            for (let i = agents.length - 1; i >= 0; i--) {
+                if (!seen.has(agents[i].id)) {
+                    scene.removeObject(name + agents[i].id);
+                    agents.splice(i, 1);
                 }
             }
         }
 
     } catch (error) {
         // Log any errors that occur during the request
+        console.log(error);
+    }
+}
+
+/*
+ * Retrieves the state (green / red) of every traffic light.
+ */
+export async function getTrafficLights() {
+    try {
+        const response = await fetch(agent_server_uri + "getTrafficLights");
+        if (response.ok) {
+            const result = await response.json();
+            for (const light of result.positions) {
+                setTrafficLightState(`${light.x},${light.z}`, light.state);
+            }
+        }
+    } catch (error) {
         console.log(error);
     }
 }
@@ -220,21 +340,27 @@ export async function getObstacles(
 export async function update(
     scene: Scene,
     name: string,
-) {
+): Promise<boolean> {
     try {
         // Send a request to the agent server to update the agent positions
         let response = await fetch(agent_server_uri + "update");
 
         // Check if the response was successful
         if (response.ok) {
-            // Retrieve the updated agent positions
-            await getAgents(scene, name);
-            // Log a message indicating that the agents have been updated
-            //console.log("Updated agents");
+            const result = await response.json();
+            // Retrieve the updated agent positions and traffic light states
+            // Ask for both at the same time, so the update takes less
+            await Promise.all([getAgents(scene, name), getTrafficLights()]);
+            if (!result.running) {
+                console.log(`Simulation finished: no more cars fit. ` +
+                    `Spawned ${result.carsSpawned}, arrived ${result.carsArrived}.`);
+            }
+            return result.running;
         }
 
     } catch (error) {
         // Log any errors that occur during the request
         console.log(error);
     }
+    return true;
 }

@@ -2,23 +2,117 @@ from mesa.discrete_space import CellAgent, FixedAgent
 
 class Car(CellAgent):
     """
-    Agent that moves randomly.
+    Car that drives to a destination following the streets.
+    It plans its route with A* and keeps re-planning while it drives,
+    using the current traffic, so it can go around traffic jams.
     """
-    def __init__(self, model, cell):
+    # Steps (= seconds at 1 step per second) a car accepts being stopped
+    # (by a car in front or a red light) before forcing a new route
+    PATIENCE = 3
+    # Every this many steps the car looks for a better route
+    REPLAN_EVERY = 3
+    # Only take a new route if it costs less than 80% of the current one
+    SWITCH_RATIO = 0.8
+
+    def __init__(self, model, cell, destination):
         """
-        Creates a new random agent.
+        Creates a new car.
         Args:
             model: Model reference for the agent
             cell: The initial position of the agent
+            destination: (x, y) of the Destination cell it has to reach
         """
         super().__init__(model)
         self.cell = cell
+        self.destination = destination
+        # Direction of the last movement (dx, dy), used to orient the 3D model
+        self.direction = model.city.directions.get(cell.coordinate, (1, 0))
+        self.waiting = 0            # steps stopped in a row
+        self.steps_since_plan = 0
+        self.route = model.city.route(cell.coordinate, destination) or []
+
+    def _car_at(self, position):
+        for agent in self.model.grid[position].agents:
+            if isinstance(agent, Car):
+                return agent
+        return None
+
+    def _red_light_at(self, position):
+        for agent in self.model.grid[position].agents:
+            if isinstance(agent, Traffic_Light) and not agent.state:
+                return True
+        return False
+
+    def _traffic_cost(self, position):
+        """Extra cost of a cell right now: cars (worse if stopped) and red lights."""
+        cost = 0
+        car = self._car_at(position)
+        if car is not None:
+            cost += 3
+            if car.waiting > 0:
+                cost += 4
+        if self._red_light_at(position):
+            cost += 2
+        return cost
+
+    def _route_cost(self, route):
+        return sum(1 + self._traffic_cost(cell) for cell in route)
+
+    def _replan(self):
+        """
+        Run A* again from the current cell with the current traffic.
+        Keep the new route only if it is clearly better, or if the
+        car ran out of patience.
+        """
+        self.steps_since_plan = 0
+        new_route = self.model.city.route(
+            self.cell.coordinate, self.destination, self._traffic_cost
+        )
+        if not new_route:
+            return
+        impatient = self.waiting >= self.PATIENCE
+        if (
+            impatient
+            or not self.route
+            or self._route_cost(new_route) < self.SWITCH_RATIO * self._route_cost(self.route)
+        ):
+            self.route = new_route
+        if impatient:
+            self.waiting = 0
 
     def step(self):
-        """ 
-        Determines the new direction it will take, and then moves
         """
-        pass
+        Re-plan if needed, then move one cell along the route if it is free
+        and not a red light. Remove the car when it reaches its destination.
+        """
+        self.steps_since_plan += 1
+        if (
+            not self.route
+            or self.waiting >= self.PATIENCE
+            or self.steps_since_plan >= self.REPLAN_EVERY
+        ):
+            self._replan()
+        if not self.route:
+            return
+
+        next_position = self.route[0]
+
+        # Stopped by a red light or a car in front: both count as traffic
+        if self._red_light_at(next_position) or self._car_at(next_position):
+            self.waiting += 1
+            return
+
+        # Move
+        x, y = self.cell.coordinate
+        self.direction = (next_position[0] - x, next_position[1] - y)
+        self.cell = self.model.grid[next_position]
+        self.route.pop(0)
+        self.waiting = 0
+
+        # Arrived: take the car out of the simulation
+        if next_position == self.destination:
+            self.model.cars_arrived += 1
+            self.remove()
 
 class Traffic_Light(FixedAgent):
     """
