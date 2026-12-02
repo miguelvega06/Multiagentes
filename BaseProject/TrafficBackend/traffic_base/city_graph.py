@@ -138,11 +138,18 @@ class CityGraph:
         reachable = nx.descendants(self.graph, start)
         return [d for d in self.destinations if d in reachable]
 
-    def route(self, start, goal, blocked_cost=None):
+    @staticmethod
+    def is_lane_change(u, v):
+        """A lane change is the only move that changes x and y at once."""
+        return u[0] != v[0] and u[1] != v[1]
+
+    def route(self, start, goal, blocked_cost=None, lane_change_cost=0):
         """
         A* from start to goal. Returns the list of cells to follow
         (without start), or None if there is no route.
         blocked_cost: optional function cell -> extra cost (traffic).
+        lane_change_cost: extra cost for each lane change, so the car
+            only changes lanes when it really saves time (no zigzag).
         Based on the A* of Act 5.5: priority queue ordered by f = g + h.
         """
         def heuristic(cell):
@@ -166,6 +173,8 @@ class CityGraph:
                 return path[::-1]
             for neighbor in self.graph.successors(current):
                 cost = 1 + (blocked_cost(neighbor) if blocked_cost else 0)
+                if self.is_lane_change(current, neighbor):
+                    cost += lane_change_cost
                 new_g = g + cost
                 if new_g < best_g.get(neighbor, float("inf")):
                     best_g[neighbor] = new_g

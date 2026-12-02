@@ -260,10 +260,15 @@ export async function getAgents(
                     // No previous position yet: don't animate from anywhere
                     newAgent.oldPosArray = newAgent.posArray;
                     newAgent.direction = [agent.dx ?? 1, agent.dz ?? 0];
+                    newAgent.oldDirection = newAgent.direction;
+                    newAgent.isNew = true;
                     agents.push(newAgent);
                 } else {
-                    // Existing car: remember where it was, to interpolate
+                    // Existing car: remember where it was and where it was
+                    // facing, to interpolate position and rotation
                     current_agent.oldPosArray = current_agent.posArray;
+                    current_agent.oldDirection = current_agent.direction;
+                    current_agent.isNew = false;
                     current_agent.setPosition(agent.x, 0, agent.z);
                     current_agent.direction = [agent.dx ?? 1, agent.dz ?? 0];
                 }
@@ -337,6 +342,20 @@ export async function getObstacles(
 /*
  * Updates the agent positions by sending a request to the agent server.
  */
+/*
+ * Show the step and the number of cars in the header (#stats).
+ * Cars only leave when they arrive, so the ones driving are spawned - arrived.
+ */
+function showStats(result: { currentStep: number, running: boolean,
+                             carsSpawned: number, carsArrived: number }) {
+    const stats = document.getElementById("stats");
+    if (!stats) return;
+    const driving = result.carsSpawned - result.carsArrived;
+    stats.textContent = `Paso ${result.currentStep} · ` +
+        `Coches circulando: ${driving} · Llegaron: ${result.carsArrived}` +
+        (result.running ? "" : " · Terminó: la ciudad está llena");
+}
+
 export async function update(
     scene: Scene,
     name: string,
@@ -348,6 +367,7 @@ export async function update(
         // Check if the response was successful
         if (response.ok) {
             const result = await response.json();
+            showStats(result);
             // Retrieve the updated agent positions and traffic light states
             // Ask for both at the same time, so the update takes less
             await Promise.all([getAgents(scene, name), getTrafficLights()]);

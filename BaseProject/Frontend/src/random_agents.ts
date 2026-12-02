@@ -177,10 +177,15 @@ class APIConnectionScene extends Scene {
     prepareCar(object: Object3DProgram, viewProjectionMatrix: Mat4): void {
         const bounds = modelBounds[CAR_MODEL];
         const length = bounds.max[0] - bounds.min[0];
-        const scale = CAR_LENGTH / length;
 
         // Fraction of the time between two server updates that has passed
         const t = Math.min(this.elapsed / this.settings.updateDelay, 1);
+        // Smoothstep: starts and ends softly, for turning and growing in
+        const ease = t * t * (3 - 2 * t);
+
+        // A new car grows in during its first step (never exactly 0: a zero
+        // scale can't be inverted for the normal matrix)
+        const scale = CAR_LENGTH / length * (object.isNew ? 0.05 + 0.95 * ease : 1);
         // (oldPosArray is declared with the V3 class type, but holds a Vec3)
         const from = object.oldPosArray as unknown as Vec3;
         const to: Vec3 = object.posArray;
@@ -188,8 +193,14 @@ class APIConnectionScene extends Scene {
         const z = from[2] + (to[2] - from[2]) * t;
 
         // Rotation around Y so the front of the car (+X) faces the direction
+        // Turn gradually from the old direction to the new one, the short way
+        const [odx, odz] = object.oldDirection;
         const [dx, dz] = object.direction;
-        const angle = Math.atan2(-dz, dx) + CAR_HEADING_OFFSET;
+        const fromAngle = Math.atan2(-odz, odx);
+        let turn = Math.atan2(-dz, dx) - fromAngle;
+        if (turn > Math.PI) turn -= 2 * Math.PI;
+        if (turn < -Math.PI) turn += 2 * Math.PI;
+        const angle = fromAngle + turn * ease + CAR_HEADING_OFFSET;
 
         // 1. Move the model so its center is at the origin and it rests on y = 0
         // 2. Scale it to the right size   3. Rotate it   4. Move it to the cell

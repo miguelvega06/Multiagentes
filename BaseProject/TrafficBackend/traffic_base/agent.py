@@ -13,6 +13,11 @@ class Car(CellAgent):
     REPLAN_EVERY = 3
     # Only take a new route if it costs less than 80% of the current one
     SWITCH_RATIO = 0.8
+    # Extra cost of each lane change. Higher = the car keeps its lane more
+    # and only changes when the jam ahead is worth it. A moving car in a cell
+    # costs 3 and a stopped one 7, so with 5 a car won't change lanes just
+    # because of a moving car in front, but it will to get around a jam.
+    LANE_CHANGE_COST = 5
 
     def __init__(self, model, cell, destination):
         """
@@ -29,7 +34,9 @@ class Car(CellAgent):
         self.direction = model.city.directions.get(cell.coordinate, (1, 0))
         self.waiting = 0            # steps stopped in a row
         self.steps_since_plan = 0
-        self.route = model.city.route(cell.coordinate, destination) or []
+        self.route = model.city.route(
+            cell.coordinate, destination, lane_change_cost=self.LANE_CHANGE_COST
+        ) or []
 
     def _car_at(self, position):
         for agent in self.model.grid[position].agents:
@@ -56,7 +63,15 @@ class Car(CellAgent):
         return cost
 
     def _route_cost(self, route):
-        return sum(1 + self._traffic_cost(cell) for cell in route)
+        """Same cost A* uses: steps + traffic + lane changes."""
+        cost = 0
+        previous = self.cell.coordinate
+        for cell in route:
+            cost += 1 + self._traffic_cost(cell)
+            if self.model.city.is_lane_change(previous, cell):
+                cost += self.LANE_CHANGE_COST
+            previous = cell
+        return cost
 
     def _replan(self):
         """
@@ -66,7 +81,8 @@ class Car(CellAgent):
         """
         self.steps_since_plan = 0
         new_route = self.model.city.route(
-            self.cell.coordinate, self.destination, self._traffic_cost
+            self.cell.coordinate, self.destination, self._traffic_cost,
+            lane_change_cost=self.LANE_CHANGE_COST,
         )
         if not new_route:
             return

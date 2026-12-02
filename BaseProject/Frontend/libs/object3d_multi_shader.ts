@@ -63,6 +63,10 @@ export class Object3DProgram {
     oldPosArray: V3 = V3.create(0, 0, 0);
     // Direction the object is facing, in the X/Z plane (used by the cars)
     direction: [number, number] = [1, 0];
+    // Direction in the previous step, to turn smoothly (used by the cars)
+    oldDirection: [number, number] = [1, 0];
+    // True during the car's first step, so it grows in instead of popping up
+    isNew: boolean = false;
     // Traffic lights: -1 = not a light, 0 = red, 1 = green
     lightState: number = -1;
 
@@ -125,6 +129,8 @@ export class Object3DProgram {
         copy.id = this.id;
         copy.oldPosArray = V3.create(0, 0, 0);
         copy.direction = [...this.direction] as [number, number];
+        copy.oldDirection = [...this.direction] as [number, number];
+        copy.isNew = false;
         copy.lightState = this.lightState;
         return copy;
     }
