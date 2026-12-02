@@ -25,12 +25,35 @@ import { Light3D } from '../libs/light3d.ts';
 import { cubeFaceColors } from '../libs/shapes.ts';
 
 // Functions and arrays for the communication with the API
-import { agents, obstacles, cityTiles, streetCars, initAgentsModel,
-         update, getAgents, getCityMap } from '../libs/api_connection.js';
+import { agents, obstacles, cityTiles, initAgentsModel,
+         update, getAgents, getCityMap, registerModelBounds, modelBounds,
+         BUILDING_MODEL, TRAFFIC_LIGHT_MODEL, CAR_MODEL, BULB_MODEL,
+         getTrafficPointLights } from '../libs/api_connection.js';
+import { ObjLoader, type ObjArrays } from '../libs/obj_loader.ts';
 
 // Define the shader code, using GLSL 3.00
 import vsPhongGLSL from '../assets/shaders/vs_phong.glsl?raw';
 import fsPhongGLSL from '../assets/shaders/fs_phong.glsl?raw';
+import vsPhongTexGLSL from '../assets/shaders/vs_phong_tex.glsl?raw';
+import fsPhongTexGLSL from '../assets/shaders/fs_phong_tex.glsl?raw';
+import vsPhongColorGLSL from '../assets/shaders/vs_phong_vcolor.glsl?raw';
+import fsPhongColorGLSL from '../assets/shaders/fs_phong_vcolor.glsl?raw';
+import vsEmissiveGLSL from '../assets/shaders/vs_emissive.glsl?raw';
+import fsEmissiveGLSL from '../assets/shaders/fs_emissive.glsl?raw';
+
+// 3D models for the city
+import buildingObj from '../assets/models/building/NightBuilding_v1_1.obj?raw';
+import buildingTextureUrl from '../assets/models/building/Building_Side.png';
+import trafficLightObj from '../assets/models/traffic_light/traffic_light.obj?raw';
+import trafficLightMtl from '../assets/models/traffic_light/traffic_light.mtl?raw';
+import carObj from '../assets/models/car/car.obj?raw';
+import carMtl from '../assets/models/car/car.mtl?raw';
+
+// Length of a car in world units (one map cell = 1)
+const CAR_LENGTH = 0.8;
+// The car model points to +X. If the cars look like they drive backwards,
+// change this to Math.PI
+const CAR_HEADING_OFFSET = 0;
 
 class APIConnectionScene extends Scene {
 
@@ -43,6 +66,8 @@ class APIConnectionScene extends Scene {
             z: 10,
         },
         updateDelay: 1000,
+        // Brightness of the red / green light around each traffic light
+        trafficLightIntensity: 6,
     };
 
     // Duration of the animation in milliseconds
@@ -50,10 +75,17 @@ class APIConnectionScene extends Scene {
     object: Object3DProgram;
     light: Light3D;
     elapsed: number = 0;
+    // Becomes false when the server says no more cars fit in the city
+    running: boolean = true;
+    // True while waiting for the server to answer an update
+    updating: boolean = false;
 
     constructor(gl: WebGL2RenderingContext) {
         super(gl, {
             phong: {vs: vsPhongGLSL, fs: fsPhongGLSL},
+            phongTex: {vs: vsPhongTexGLSL, fs: fsPhongTexGLSL},
+            phongColor: {vs: vsPhongColorGLSL, fs: fsPhongColorGLSL},
+            emissive: {vs: vsEmissiveGLSL, fs: fsEmissiveGLSL},
         });
 
         // Configure the camera for this scene
@@ -79,6 +111,37 @@ class APIConnectionScene extends Scene {
 
         // Create a base cube object to be replicated in the scene
         this.object = this.addObject('cube', 'phong', cubeFaceColors(0.5), randomColor());
+
+        // Building model: uses a single texture for the whole model
+        const buildingArrays: ObjArrays = new ObjLoader().loadObj(buildingObj);
+        registerModelBounds(BUILDING_MODEL, buildingArrays.a_position.data);
+        const building = this.addObject(BUILDING_MODEL, 'phongTex', buildingArrays, [1, 1, 1, 1]);
+        building.shininess = 20;
+        building.texture = twgl.createTexture(gl, {
+            min: gl.LINEAR_MIPMAP_LINEAR,
+            mag: gl.LINEAR,
+            flipY: true,
+            src: buildingTextureUrl,
+        });
+
+        // Traffic light model: colors come from the MTL file (per vertex)
+        const trafficLoader = new ObjLoader();
+        trafficLoader.loadMtl(trafficLightMtl);
+        const trafficArrays: ObjArrays = trafficLoader.loadObj(trafficLightObj);
+        registerModelBounds(TRAFFIC_LIGHT_MODEL, trafficArrays.a_position.data);
+        const trafficLight = this.addObject(TRAFFIC_LIGHT_MODEL, 'phongColor', trafficArrays, [1, 1, 1, 1]);
+        trafficLight.shininess = 30;
+
+        // Bulb shown on top of every traffic light (a small glowing cube)
+        this.addObject(BULB_MODEL, 'emissive', cubeFaceColors(0.5), [1, 0, 0, 1]);
+
+        // Car model: colors come from the MTL file (per vertex)
+        const carLoader = new ObjLoader();
+        carLoader.loadMtl(carMtl);
+        const carArrays: ObjArrays = carLoader.loadObj(carObj);
+        registerModelBounds(CAR_MODEL, carArrays.a_position.data);
+        const car = this.addObject(CAR_MODEL, 'phongColor', carArrays, [1, 1, 1, 1]);
+        car.shininess = 60;
     }
 
     prepareObject(object: Object3DProgram, viewProjectionMatrix: Mat4): void {
@@ -103,6 +166,54 @@ class APIConnectionScene extends Scene {
         transforms = M4.multiply(rotZMat, transforms);
         transforms = M4.multiply(traMat, transforms);
 
+        this.drawWithTransforms(object, transforms, viewProjectionMatrix);
+    }
+
+    /*
+     * Cars: placed with their own transformation matrix, so they can be
+     * centered on the cell, rotated towards where they drive, and moved
+     * smoothly between two simulation steps.
+     */
+    prepareCar(object: Object3DProgram, viewProjectionMatrix: Mat4): void {
+        const bounds = modelBounds[CAR_MODEL];
+        const length = bounds.max[0] - bounds.min[0];
+        const scale = CAR_LENGTH / length;
+
+        // Fraction of the time between two server updates that has passed
+        const t = Math.min(this.elapsed / this.settings.updateDelay, 1);
+        // (oldPosArray is declared with the V3 class type, but holds a Vec3)
+        const from = object.oldPosArray as unknown as Vec3;
+        const to: Vec3 = object.posArray;
+        const x = from[0] + (to[0] - from[0]) * t;
+        const z = from[2] + (to[2] - from[2]) * t;
+
+        // Rotation around Y so the front of the car (+X) faces the direction
+        const [dx, dz] = object.direction;
+        const angle = Math.atan2(-dz, dx) + CAR_HEADING_OFFSET;
+
+        // 1. Move the model so its center is at the origin and it rests on y = 0
+        // 2. Scale it to the right size   3. Rotate it   4. Move it to the cell
+        const centerMat = M4.translation(V3.create(
+            -(bounds.min[0] + bounds.max[0]) / 2,
+            -bounds.min[1],
+            -(bounds.min[2] + bounds.max[2]) / 2,
+        ));
+        const scaMat = M4.scale(V3.create(scale, scale, scale));
+        const rotMat = M4.rotationY(angle);
+        const traMat = M4.translation(V3.create(x, 0.03, z));
+
+        let transforms: Mat4 = centerMat;
+        transforms = M4.multiply(scaMat, transforms);
+        transforms = M4.multiply(rotMat, transforms);
+        transforms = M4.multiply(traMat, transforms);
+
+        this.drawWithTransforms(object, transforms, viewProjectionMatrix);
+    }
+
+    /*
+     * Common part: compute the matrices for the shaders and draw the object.
+     */
+    drawWithTransforms(object: Object3DProgram, transforms: Mat4, viewProjectionMatrix: Mat4): void {
         // Apply the projection to the final matrix for the
         // World-View-Projection
         const wvpMat: Mat4 = M4.multiply(viewProjectionMatrix, transforms);
@@ -118,9 +229,12 @@ class APIConnectionScene extends Scene {
             u_diffuseColor: object.color,
             u_specularColor: object.color,
             u_shininess: object.shininess,
+            u_texture: object.texture,
+            u_lightState: object.lightState,
         }
 
-        this.drawObject('cube', uniforms);
+        // Draw with the object's own geometry (cube, building, traffic light...)
+        this.drawInstance(object, uniforms);
     }
 
     // Function to do the actual display of the scene
@@ -135,8 +249,14 @@ class APIConnectionScene extends Scene {
         gl.enable(gl.CULL_FACE);
         gl.enable(gl.DEPTH_TEST);
 
+        // Red / green point lights of the traffic lights
+        const pointLights = getTrafficPointLights(this.settings.trafficLightIntensity);
+
         // Scene uniforms
         const globalUniforms = {
+            u_numPointLights: pointLights.count,
+            u_pointLightPosition: pointLights.positions,
+            u_pointLightColor: pointLights.colors,
             u_viewWorldPosition: this.camera.posArray,
             u_lightWorldPosition: this.light.posArray,
             u_ambientLight: this.light.ambient,
@@ -155,15 +275,23 @@ class APIConnectionScene extends Scene {
 
         this.renderObstacles(viewProjectionMatrix, deltaTime);
         this.renderCityMap(viewProjectionMatrix);
-        this.renderStreetCars(viewProjectionMatrix);
         this.renderAgents(viewProjectionMatrix, deltaTime);
 
-        // Update the scene after the elapsed duration
-        if (this.elapsed >= this.settings.updateDelay) {
-            this.elapsed = 0;
-            await update(this, 'cube');
-        } else {
+        // Update the scene after the elapsed duration.
+        // While waiting for the server the cars stay at their current
+        // position, and the animation restarts (elapsed = 0) only when the
+        // new positions have arrived. Resetting it before the answer made
+        // the cars jump back one cell for a few frames.
+        if (!this.updating) {
             this.elapsed += deltaTime;
+        }
+        if (this.running && !this.updating && this.elapsed >= this.settings.updateDelay) {
+            this.updating = true;
+            update(this, CAR_MODEL).then((running) => {
+                this.running = running;
+                this.elapsed = 0;
+                this.updating = false;
+            });
         }
 
         return 0;
@@ -184,7 +312,7 @@ class APIConnectionScene extends Scene {
         deltaTime: number
     ): void {
         for (const object of agents) {
-                this.prepareObject(object, viewProjectionMatrix);
+                this.prepareCar(object, viewProjectionMatrix);
         }
 
     }
@@ -195,12 +323,6 @@ class APIConnectionScene extends Scene {
         }
     }
 
-    renderStreetCars(viewProjectionMatrix: Mat4): void {
-        for (const car of streetCars) {
-            this.prepareObject(car, viewProjectionMatrix);
-        }
-    }
-
     // Setup UI controls to transform the object
     setupUI() {
         const gui = new GUI();
@@ -208,6 +330,9 @@ class APIConnectionScene extends Scene {
         const animFolder = gui.addFolder('Animation:')
 
         animFolder.add( this.settings, 'updateDelay', 0, 2000)
+
+        const lightFolder = gui.addFolder('Traffic lights:')
+        lightFolder.add( this.settings, 'trafficLightIntensity', 0, 20)
     }
 }
 
@@ -232,7 +357,7 @@ async function main(): Promise<number> {
 
     // Get the agents and obstacles
     await getCityMap(scene, 'cube');
-    await getAgents(scene, 'cube');
+    await getAgents(scene, CAR_MODEL);
 
     scene.setupUI();
     scene.draw(0);

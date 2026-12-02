@@ -5,3 +5,13 @@ declare module '*.glsl?raw' {
     const content: string;
     export default content;
 }
+
+// Same idea for OBJ / MTL model files imported with "?raw"
+declare module '*.obj?raw' {
+    const content: string;
+    export default content;
+}
+declare module '*.mtl?raw' {
+    const content: string;
+    export default content;
+}

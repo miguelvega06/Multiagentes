@@ -85,6 +85,11 @@ export abstract class Scene {
         return copy;
     }
 
+    // Remove an object from the scene (e.g. a car that reached its destination)
+    removeObject(name: string): void {
+        this.objects.delete(name);
+    }
+
     protected getObject(name: string): Object3DProgram {
         const object = this.objects.get(name);
         if (!object) {
@@ -112,6 +117,17 @@ export abstract class Scene {
         this.gl.bindVertexArray(object.vao);
         twgl.drawBufferInfo(this.gl, object.bufferInfo);
         //twgl.drawBufferInfo(this.gl, object.bufferInfo, gl.LINES);
+    }
+
+    /*
+     * Draw a specific object instance (e.g. a duplicate) using its own
+     * geometry template and program, instead of looking it up by name.
+     */
+    protected drawInstance(object: Object3DProgram, uniforms: Record<string, unknown>): void {
+        this.gl.useProgram(object.programInfo.program);
+        twgl.setUniforms(object.programInfo, uniforms);
+        this.gl.bindVertexArray(object.vao);
+        twgl.drawBufferInfo(this.gl, object.bufferInfo);
     }
 
     /*

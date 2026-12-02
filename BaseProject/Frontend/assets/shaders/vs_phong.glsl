@@ -14,12 +14,14 @@ uniform mat4 u_worldViewProjection;
 out vec3 v_normal;
 out vec3 v_surfaceToLight;
 out vec3 v_surfaceToView;
+out vec3 v_worldPosition;
 
 void main() {
     gl_Position = u_worldViewProjection * a_position;
     v_normal = mat3(u_worldInverseTransform) * a_normal;
 
     vec3 surfaceWorldPosition = (u_world * a_position).xyz;
+    v_worldPosition = surfaceWorldPosition;
     v_surfaceToLight = u_lightWorldPosition - surfaceWorldPosition;
     v_surfaceToView = u_viewWorldPosition - surfaceWorldPosition;
 }

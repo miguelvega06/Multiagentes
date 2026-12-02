@@ -61,6 +61,10 @@ export class Object3DProgram {
     // Previous position, used to animate using interpolation
     id: string = 'none';
     oldPosArray: V3 = V3.create(0, 0, 0);
+    // Direction the object is facing, in the X/Z plane (used by the cars)
+    direction: [number, number] = [1, 0];
+    // Traffic lights: -1 = not a light, 0 = red, 1 = green
+    lightState: number = -1;
 
     constructor(
         gl: WebGL2RenderingContext,
@@ -115,6 +119,13 @@ export class Object3DProgram {
         (copy as { template: GeometryTemplate }).template = this.template;
         copy.color = color;
         copy.transforms = cloneTransforms(this.transforms);
+        // Object.create skips the field initializers, so copy these too
+        copy.shininess = this.shininess;
+        copy.texture = this.texture;
+        copy.id = this.id;
+        copy.oldPosArray = V3.create(0, 0, 0);
+        copy.direction = [...this.direction] as [number, number];
+        copy.lightState = this.lightState;
         return copy;
     }
 }
