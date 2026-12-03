@@ -15,7 +15,12 @@ export interface Material {
     Ka?: number[];  // The ambient a_color
     Ks?: number[];  // The specular a_color
     Kd?: number[];  // The diffuse color
+    map_Kd?: string;  // Texture image file (if the material has one)
 }
+
+// Texture coordinate given to faces whose material has no texture, so the
+// textured shader knows to use their color instead (see fs_phong_tex.glsl)
+export const NO_TEXTURE_UV = [-10, -10];
 
 interface FaceRecord {
     v: string;  // Vertex index
@@ -69,7 +74,16 @@ export class ObjLoader {
         // If a face contains texutures or normals, split them into an array
         // The result of the following line should look like:
         // [['2164', '65, '2164'], ['2172', '76', '2172'], ['1725', '77', '1725']]
-        let faceVerts: string[][] = parts.slice(1).map(face => face.split('/'));
+        const corners: string[][] = parts.slice(1)
+            .filter(face => face != '')
+            .map(face => face.split('/'));
+
+        // WebGL draws triangles: a face with more corners (a quad or a
+        // polygon) is split into a fan of triangles that share corner 0
+        const faceVerts: string[][] = [];
+        for (let i = 1; i + 1 < corners.length; i++) {
+            faceVerts.push(corners[0], corners[i], corners[i + 1]);
+        }
 
         faceVerts.forEach(vert => {
             const vertex = vert.join('') != '' ? Number(vert) : undefined
@@ -81,7 +95,10 @@ export class ObjLoader {
                 arrays.a_position.data.push(...objData.vertices[vIndex]);
 
                 // Second element is the texture index
-                if (vert.length > 1 && vert[1] != "") {
+                if (this.materialInUse?.Kd && !this.materialInUse.map_Kd) {
+                    // Material with a plain color and no texture
+                    arrays.a_texCoord.data.push(...NO_TEXTURE_UV);
+                } else if (vert.length > 1 && vert[1] != "") {
                     const tIndex = Number(vert[1]);
                     arrays.a_texCoord.data.push(...objData.textures[tIndex]);
                 }
@@ -109,7 +126,10 @@ export class ObjLoader {
      * Return an object called arrays, with the arrays necessary to build a
      * Vertex Array Object (VAO) for WebGL.
      */
-    loadObj(objString: string): ObjArrays {
+    loadObj(objString: string, objectName?: string): ObjArrays {
+        // With objectName, only the faces of that object ('o' line) are
+        // loaded: one OBJ file can hold several models (e.g. the buildings)
+        let currentObject = '';
 
         // Initialize a dummy item in the lists as index 0
         // This will make it easier to handle indices starting at 1 as used by OBJ
@@ -144,11 +164,17 @@ export class ObjLoader {
                     objData.normals.push(partInfo);
                     break;
                 case 'vt':
-                    partInfo = parts.slice(1).filter(vt => vt != '').map(Number);
+                    // Only u and v: some exporters add a third value (w)
+                    partInfo = parts.slice(1).filter(vt => vt != '').map(Number).slice(0, 2);
                     objData.textures.push(partInfo);
                     break;
+                case 'o':
+                    currentObject = parts[1];
+                    break;
                 case 'f':
-                    this.parseFace(parts, objData, arrays);
+                    if (objectName === undefined || currentObject === objectName) {
+                        this.parseFace(parts, objData, arrays);
+                    }
                     break;
                 case 'usemtl':
                     // Check that the material is defined in the MTL file
@@ -197,6 +223,9 @@ export class ObjLoader {
                     break;
                 case 'Ks':  // The specular color
                     currentMtl.Ks = parts.slice(1).filter(v => v != '').map(Number);
+                    break;
+                case 'map_Kd':  // The texture image
+                    currentMtl.map_Kd = parts[1];
                     break;
             }
         });

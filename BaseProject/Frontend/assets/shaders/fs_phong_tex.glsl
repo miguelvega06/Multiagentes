@@ -6,6 +6,7 @@ in vec3 v_surfaceToLight;
 in vec3 v_surfaceToView;
 in vec3 v_worldPosition;
 in vec2 v_texCoord;
+in vec4 v_color;
 
 // Scene uniforms
 uniform vec4 u_ambientLight;
@@ -53,8 +54,12 @@ void main() {
         );
     }
 
-    // The texture replaces the ambient and diffuse material colors
-    vec4 base = texture(u_texture, v_texCoord);
+    // The texture replaces the ambient and diffuse material colors.
+    // Faces whose material has no texture get the UV (-10, -10) from the
+    // OBJ loader (NO_TEXTURE_UV): those use their material color instead
+    vec4 base = v_texCoord.x < -5.0
+        ? vec4(v_color.rgb, 1.0)
+        : texture(u_texture, v_texCoord);
 
     vec4 ambient = base * u_ambientLight;
     vec4 diffuse = diffuseIntensity * base * u_diffuseLight;

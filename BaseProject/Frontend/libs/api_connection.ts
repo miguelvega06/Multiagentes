@@ -23,7 +23,20 @@ export const cityTiles: Object3DProgram[] = [];
 export const trafficLightsByCell = new Map<string, Object3DProgram>();
 
 // Names of the model templates registered in the scene
-export const BUILDING_MODEL = 'building';
+// Building models: the objects ('o' names) inside New_York_Buildings.obj.
+// Each one is loaded as the model `building-<name>` in random_agents.ts
+export const NY_GENERIC = ['b1', 'b2', 'b3', 'b4', 'b5', 'b6',
+                           'g1', 'g2', 'g3', 'g4', 'g5', 'g6'];
+export const NY_LANDMARKS = ['emp_state._final', 'christler', 'flatiron', 'woolworth',
+                             'metlife', 'new_york_times', 'tower_one'];
+export const buildingModel = (name: string) => `building-${name}`;
+// Model of each building cell, picked from this list. A name that appears
+// more times shows up more often: generic buildings 3 times each,
+// landmarks once (they are also the ones with the most triangles)
+const BUILDING_CHOICES = [...NY_GENERIC, ...NY_GENERIC, ...NY_GENERIC, ...NY_LANDMARKS];
+// Scale of the New York models, the same for all so their heights compare
+// like the real ones. A model too wide for its cell is made smaller.
+const NY_SCALE = 1.2;
 export const TRAFFIC_LIGHT_MODEL = 'trafficLight';
 export const CAR_MODEL = 'car';
 export const BULB_MODEL = 'bulb';
@@ -183,12 +196,20 @@ export async function getCityMap(scene: Scene, name: string) {
                 // Buildings: the textured building model, with a varied height.
                 // Destinations (D) are drawn as buildings too: the cars
                 // "enter" the building when they arrive
-                const buildingHeight = 2 + ((column * 7 + rowIndex * 11) % 4);
+                // The model depends only on the position, so the city looks
+                // the same every time the page loads
+                const hash = ((column * 73856093) ^ (rowIndex * 19349663)) >>> 0;
+                const model = buildingModel(BUILDING_CHOICES[hash % BUILDING_CHOICES.length]);
                 const building = scene.duplicateObject(
-                    `${BUILDING_MODEL}-${column}-${rowIndex}`,
-                    BUILDING_MODEL,
+                    `${model}-${column}-${rowIndex}`,
+                    model,
                 );
-                fitModelToCell(building, BUILDING_MODEL, column, z, 0.92, buildingHeight);
+                // Keep the model's proportions; shrink it only if it is
+                // wider than the cell
+                const bounds = modelBounds[model];
+                const [sx, sy, sz] = bounds.max.map((v, axis) => v - bounds.min[axis]);
+                const scale = Math.min(NY_SCALE, 0.92 / Math.max(sx, sz));
+                fitModelToCell(building, model, column, z, null, scale * sy);
                 cityTiles.push(building);
                 return;
             }

@@ -18,7 +18,7 @@ import * as twgl from 'twgl-base.js';
 import GUI from 'lil-gui';
 import { M4, V3, type Mat4, type Vec3 } from '../libs/3d-lib';
 import { Scene } from '../libs/scene_multi_shader.js';
-import { randomColor } from '../libs/color.ts';
+import { randomColor, type Color } from '../libs/color.ts';
 import { Object3DProgram } from '../libs/object3d_multi_shader.ts';
 import { Camera3D } from '../libs/camera3d.ts';
 import { Light3D } from '../libs/light3d.ts';
@@ -27,7 +27,7 @@ import { cubeFaceColors } from '../libs/shapes.ts';
 // Functions and arrays for the communication with the API
 import { agents, obstacles, cityTiles, initAgentsModel,
          update, getAgents, getCityMap, registerModelBounds, modelBounds,
-         BUILDING_MODEL, TRAFFIC_LIGHT_MODEL, CAR_MODEL, BULB_MODEL,
+         TRAFFIC_LIGHT_MODEL, CAR_MODEL, BULB_MODEL, buildingModel,
          getTrafficPointLights } from '../libs/api_connection.js';
 import { ObjLoader, type ObjArrays } from '../libs/obj_loader.ts';
 
@@ -40,10 +40,71 @@ import vsPhongColorGLSL from '../assets/shaders/vs_phong_vcolor.glsl?raw';
 import fsPhongColorGLSL from '../assets/shaders/fs_phong_vcolor.glsl?raw';
 import vsEmissiveGLSL from '../assets/shaders/vs_emissive.glsl?raw';
 import fsEmissiveGLSL from '../assets/shaders/fs_emissive.glsl?raw';
+import vsSkyGLSL from '../assets/shaders/vs_sky.glsl?raw';
+import fsSkyGLSL from '../assets/shaders/fs_sky.glsl?raw';
+
+// Day / night colors (r, g, b). The cycle mixes between them.
+const SKY_TOP_DAY = [0.25, 0.5, 0.9];
+const SKY_TOP_NIGHT = [0.01, 0.02, 0.06];
+const SKY_HORIZON_DAY = [0.7, 0.82, 0.95];
+const SKY_HORIZON_NIGHT = [0.04, 0.05, 0.11];
+const SKY_HORIZON_SUNSET = [0.95, 0.5, 0.25];
+const AMBIENT_DAY = [0.35, 0.35, 0.35];
+const AMBIENT_NIGHT = [0.08, 0.09, 0.16];
+const SUN_DAY = [0.8, 0.8, 0.8];
+const SUN_SUNSET = [0.9, 0.55, 0.35];
+// Center of the city (x, z), the sun turns around it
+const CITY_CENTER = [15, 15];
+
+// Mix two colors: f = 0 gives a, f = 1 gives b
+const mix = (a: number[], b: number[], f: number) => a.map((v, i) => v + (b[i] - v) * f);
+// 0 below edge0, 1 above edge1, smooth in between (like GLSL smoothstep)
+const smoothstep = (edge0: number, edge1: number, x: number) => {
+    const t = Math.min(Math.max((x - edge0) / (edge1 - edge0), 0), 1);
+    return t * t * (3 - 2 * t);
+};
 
 // 3D models for the city
-import buildingObj from '../assets/models/building/NightBuilding_v1_1.obj?raw';
-import buildingTextureUrl from '../assets/models/building/Building_Side.png';
+import nyObj from '../assets/models/building/new_york/New_York_Buildings.obj?raw';
+import nyMtl from '../assets/models/building/new_york/New_York_Buildings.mtl?raw';
+import nyEmpireUrl from '../assets/models/building/new_york/empire_texture.png';
+import nyChryslerUrl from '../assets/models/building/new_york/chrysler_texture.png';
+import nyFlatironUrl from '../assets/models/building/new_york/faltiron.png';
+import nyWoolworthUrl from '../assets/models/building/new_york/wool_worth_2.png';
+import nyMetlifeUrl from '../assets/models/building/new_york/metlife.png';
+import nyTimesUrl from '../assets/models/building/new_york/new_york_times.png';
+import nyTowerOneUrl from '../assets/models/building/new_york/tower-one.png';
+import nyGlassUrl from '../assets/models/building/new_york/glass.png';
+import nyTriangleUrl from '../assets/models/building/new_york/triangle.png';
+import nyCommonBuildingsUrl from '../assets/models/building/new_york/common_buildings.png';
+import nyCommonUrl from '../assets/models/building/new_york/common.png';
+import ny1Url from '../assets/models/building/new_york/1.png';
+import ny3Url from '../assets/models/building/new_york/3.png';
+import ny4Url from '../assets/models/building/new_york/4.png';
+import ny5Url from '../assets/models/building/new_york/5.png';
+
+// Texture of each building inside New_York_Buildings.obj (from its MTL file)
+const NY_TEXTURES: Record<string, string> = {
+    'emp_state._final': nyEmpireUrl,
+    'christler': nyChryslerUrl,
+    'flatiron': nyFlatironUrl,
+    'woolworth': nyWoolworthUrl,
+    'metlife': nyMetlifeUrl,
+    'new_york_times': nyTimesUrl,
+    'tower_one': nyTowerOneUrl,
+    'g1': nyGlassUrl,
+    'g2': nyTriangleUrl,
+    'g3': nyMetlifeUrl,
+    'g4': nyCommonBuildingsUrl,
+    'g5': nyTowerOneUrl,
+    'g6': nyGlassUrl,
+    'b1': nyCommonUrl,
+    'b2': nyFlatironUrl,
+    'b3': ny4Url,
+    'b4': ny1Url,
+    'b5': ny5Url,
+    'b6': ny3Url,
+};
 import trafficLightObj from '../assets/models/traffic_light/traffic_light.obj?raw';
 import trafficLightMtl from '../assets/models/traffic_light/traffic_light.mtl?raw';
 import carObj from '../assets/models/car/car.obj?raw';
@@ -68,7 +129,17 @@ class APIConnectionScene extends Scene {
         updateDelay: 1000,
         // Brightness of the red / green light around each traffic light
         trafficLightIntensity: 6,
+        // Day / night cycle: seconds a whole day lasts, and the current
+        // time (0 = midnight, 0.25 = sunrise, 0.5 = noon, 0.75 = sunset)
+        dayLength: 60,
+        timeOfDay: 0.35,
+        pauseDay: false,
     };
+
+    // Sky cube and the colors computed by updateDayCycle() for this frame
+    sky!: Object3DProgram;
+    sky_uniforms: Record<string, unknown> = {};
+    night: number = 0;
 
     // Duration of the animation in milliseconds
     camera: Camera3D;
@@ -86,6 +157,7 @@ class APIConnectionScene extends Scene {
             phongTex: {vs: vsPhongTexGLSL, fs: fsPhongTexGLSL},
             phongColor: {vs: vsPhongColorGLSL, fs: fsPhongColorGLSL},
             emissive: {vs: vsEmissiveGLSL, fs: fsEmissiveGLSL},
+            sky: {vs: vsSkyGLSL, fs: fsSkyGLSL},
         });
 
         // Configure the camera for this scene
@@ -111,18 +183,13 @@ class APIConnectionScene extends Scene {
 
         // Create a base cube object to be replicated in the scene
         this.object = this.addObject('cube', 'phong', cubeFaceColors(0.5), randomColor());
+        // Sky: the same cube, drawn huge around the camera with the sky shader
+        this.sky = this.addObject('sky', 'sky', cubeFaceColors(1), [1, 1, 1, 1]);
 
         // Building model: uses a single texture for the whole model
-        const buildingArrays: ObjArrays = new ObjLoader().loadObj(buildingObj);
-        registerModelBounds(BUILDING_MODEL, buildingArrays.a_position.data);
-        const building = this.addObject(BUILDING_MODEL, 'phongTex', buildingArrays, [1, 1, 1, 1]);
-        building.shininess = 20;
-        building.texture = twgl.createTexture(gl, {
-            min: gl.LINEAR_MIPMAP_LINEAR,
-            mag: gl.LINEAR,
-            flipY: true,
-            src: buildingTextureUrl,
-        });
+        for (const [name, textureUrl] of Object.entries(NY_TEXTURES)) {
+            this.addTexturedModel(buildingModel(name), nyObj, textureUrl, nyMtl, name);
+        }
 
         // Traffic light model: colors come from the MTL file (per vertex)
         const trafficLoader = new ObjLoader();
@@ -142,6 +209,36 @@ class APIConnectionScene extends Scene {
         registerModelBounds(CAR_MODEL, carArrays.a_position.data);
         const car = this.addObject(CAR_MODEL, 'phongColor', carArrays, [1, 1, 1, 1]);
         car.shininess = 60;
+    }
+
+    // Textures already created, by URL, so two models with the same image
+    // share it instead of loading it twice
+    textures = new Map<string, WebGLTexture>();
+
+    /*
+     * Load an OBJ model drawn with a single texture image, to be
+     * duplicated later with scene.duplicateObject(..., name).
+     * mtl: the model's MTL file; parts without a texture use its colors.
+     * objectName: load only this object ('o' line) of the OBJ file.
+     */
+    addTexturedModel(name: string, obj: string, textureUrl: string,
+                     mtl?: string, objectName?: string): void {
+        const { gl } = this;
+        const loader = new ObjLoader();
+        if (mtl) loader.loadMtl(mtl);
+        const arrays: ObjArrays = loader.loadObj(obj, objectName);
+        registerModelBounds(name, arrays.a_position.data);
+        const model = this.addObject(name, 'phongTex', arrays, [1, 1, 1, 1]);
+        model.shininess = 20;
+        if (!this.textures.has(textureUrl)) {
+            this.textures.set(textureUrl, twgl.createTexture(gl, {
+                min: gl.LINEAR_MIPMAP_LINEAR,
+                mag: gl.LINEAR,
+                flipY: true,
+                src: textureUrl,
+            }));
+        }
+        model.texture = this.textures.get(textureUrl)!;
     }
 
     prepareObject(object: Object3DProgram, viewProjectionMatrix: Mat4): void {
@@ -222,6 +319,68 @@ class APIConnectionScene extends Scene {
     }
 
     /*
+     * Day / night cycle: advance the clock, move the sun around the city
+     * and mix the day and night colors of the light and the sky.
+     */
+    updateDayCycle(deltaTime: number): void {
+        const s = this.settings;
+        if (!s.pauseDay) {
+            s.timeOfDay = (s.timeOfDay + deltaTime / 1000 / s.dayLength) % 1;
+        }
+
+        // The sun rises at 0.25 and sets at 0.75. height > 0 during the day
+        const angle = (s.timeOfDay - 0.25) * 2 * Math.PI;
+        const height = Math.sin(angle);
+        const day = smoothstep(-0.15, 0.25, height);
+        // Close to the horizon (sunrise / sunset): orange tones
+        const sunset = 1 - smoothstep(0, 0.35, Math.abs(height));
+        this.night = 1 - day;
+
+        const sunDirection = [Math.cos(angle), height, 0.25];
+        const length = Math.hypot(...sunDirection);
+        this.light.position = {
+            x: CITY_CENTER[0] + 40 * sunDirection[0],
+            y: 40 * sunDirection[1],
+            z: CITY_CENTER[1] + 40 * sunDirection[2],
+        };
+
+        const sun = mix(SUN_DAY, SUN_SUNSET, sunset).map(v => v * day);
+        this.light.ambient = [...mix(AMBIENT_NIGHT, AMBIENT_DAY, day), 1] as Color;
+        this.light.diffuse = [...sun, 1] as Color;
+        this.light.specular = [...sun.map(v => v * 0.3), 1] as Color;
+
+        this.sky_uniforms = {
+            u_skyTop: mix(SKY_TOP_NIGHT, SKY_TOP_DAY, day),
+            u_skyHorizon: mix(mix(SKY_HORIZON_NIGHT, SKY_HORIZON_DAY, day),
+                              SKY_HORIZON_SUNSET, sunset * 0.8),
+            u_sunDirection: sunDirection.map(v => v / length),
+            u_night: this.night,
+        };
+    }
+
+    /*
+     * Draw the sky cube around the camera, behind everything else.
+     */
+    renderSky(viewProjectionMatrix: Mat4): void {
+        const { gl } = this;
+        // A cube of half size 100 (the camera sees up to 200), on the camera
+        const transforms = M4.multiply(
+            M4.translation(this.camera.posArray),
+            M4.scale(V3.create(100, 100, 100)),
+        );
+        // The camera is inside the cube: draw its inner faces, and don't
+        // write depth so the city is always drawn in front of it
+        gl.disable(gl.CULL_FACE);
+        gl.depthMask(false);
+        this.drawInstance(this.sky, {
+            ...this.sky_uniforms,
+            u_worldViewProjection: M4.multiply(viewProjectionMatrix, transforms),
+        });
+        gl.depthMask(true);
+        gl.enable(gl.CULL_FACE);
+    }
+
+    /*
      * Common part: compute the matrices for the shaders and draw the object.
      */
     drawWithTransforms(object: Object3DProgram, transforms: Mat4, viewProjectionMatrix: Mat4): void {
@@ -252,6 +411,9 @@ class APIConnectionScene extends Scene {
     async render(deltaTime: number): Promise<number> {
         const { gl } = this;
 
+        // Move the sun and update the light and sky colors
+        this.updateDayCycle(deltaTime);
+
         // Clear the canvas
         gl.clearColor(0, 0, 0, 1);
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -261,7 +423,9 @@ class APIConnectionScene extends Scene {
         gl.enable(gl.DEPTH_TEST);
 
         // Red / green point lights of the traffic lights
-        const pointLights = getTrafficPointLights(this.settings.trafficLightIntensity);
+        // (up to 3 times brighter at night, when they stand out the most)
+        const pointLights = getTrafficPointLights(
+            this.settings.trafficLightIntensity * (1 + 2 * this.night));
 
         // Scene uniforms
         const globalUniforms = {
@@ -283,6 +447,8 @@ class APIConnectionScene extends Scene {
         // Check for camera keys and update the camera position
         this.camera.checkKeys();
         const viewProjectionMatrix = this.camera.setupViewProjection(gl);
+
+        this.renderSky(viewProjectionMatrix);
 
         this.renderObstacles(viewProjectionMatrix, deltaTime);
         this.renderCityMap(viewProjectionMatrix);
@@ -344,6 +510,11 @@ class APIConnectionScene extends Scene {
 
         const lightFolder = gui.addFolder('Traffic lights:')
         lightFolder.add( this.settings, 'trafficLightIntensity', 0, 20)
+
+        const dayFolder = gui.addFolder('Día y noche:')
+        dayFolder.add( this.settings, 'dayLength', 10, 300).name('Duración del día (s)')
+        dayFolder.add( this.settings, 'timeOfDay', 0, 1).name('Hora (0.5 = mediodía)').listen()
+        dayFolder.add( this.settings, 'pauseDay').name('Pausar')
     }
 }
 

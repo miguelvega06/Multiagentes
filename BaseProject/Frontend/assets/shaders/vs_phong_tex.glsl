@@ -2,6 +2,8 @@
 in vec4 a_position;
 in vec3 a_normal;
 in vec2 a_texCoord;
+// Color of the material, used by faces that have no texture
+in vec4 a_color;
 
 // Scene uniforms
 uniform vec3 u_lightWorldPosition;
@@ -17,11 +19,13 @@ out vec3 v_surfaceToLight;
 out vec3 v_surfaceToView;
 out vec3 v_worldPosition;
 out vec2 v_texCoord;
+out vec4 v_color;
 
 void main() {
     gl_Position = u_worldViewProjection * a_position;
     v_normal = mat3(u_worldInverseTransform) * a_normal;
     v_texCoord = a_texCoord;
+    v_color = a_color;
 
     vec3 surfaceWorldPosition = (u_world * a_position).xyz;
     v_worldPosition = surfaceWorldPosition;
