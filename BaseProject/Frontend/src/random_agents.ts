@@ -109,9 +109,18 @@ import trafficLightObj from '../assets/models/traffic_light/traffic_light.obj?ra
 import trafficLightMtl from '../assets/models/traffic_light/traffic_light.mtl?raw';
 import carObj from '../assets/models/car/car.obj?raw';
 import carMtl from '../assets/models/car/car.mtl?raw';
+import wheelObj from '../assets/models/car/wheel.obj?raw';
 
 // Length of a car in world units (one map cell = 1)
 const CAR_LENGTH = 0.8;
+// Wheels, in the car model's own units (the car is 9.4 long, front at +X).
+// The body is raised WHEEL_LIFT so the bottom of the wheels shows
+const WHEEL_MODEL = 'wheel';
+const WHEEL_RADIUS = 0.9;
+const WHEEL_WIDTH = 0.55;
+const WHEEL_LIFT = 0.45;
+// (x, z) of each wheel center: front axle x = 3.2, rear x = -2.5
+const WHEEL_POSITIONS = [[3.2, 1.95], [3.2, -1.95], [-2.5, 1.95], [-2.5, -1.95]];
 // The car model points to +X. If the cars look like they drive backwards,
 // change this to Math.PI
 const CAR_HEADING_OFFSET = 0;
@@ -138,6 +147,8 @@ class APIConnectionScene extends Scene {
 
     // Sky cube and the colors computed by updateDayCycle() for this frame
     sky!: Object3DProgram;
+    // Wheel model, drawn under every car in prepareCar()
+    wheel!: Object3DProgram;
     sky_uniforms: Record<string, unknown> = {};
     night: number = 0;
 
@@ -209,6 +220,12 @@ class APIConnectionScene extends Scene {
         registerModelBounds(CAR_MODEL, carArrays.a_position.data);
         const car = this.addObject(CAR_MODEL, 'phongColor', carArrays, [1, 1, 1, 1]);
         car.shininess = 60;
+
+        // Wheel model: one dark color, drawn 4 times under each car
+        const wheelArrays: ObjArrays = new ObjLoader().loadObj(wheelObj);
+        registerModelBounds(WHEEL_MODEL, wheelArrays.a_position.data);
+        this.wheel = this.addObject(WHEEL_MODEL, 'phong', wheelArrays, [0.08, 0.08, 0.08, 1]);
+        this.wheel.shininess = 10;
     }
 
     // Textures already created, by URL, so two models with the same image
@@ -300,22 +317,35 @@ class APIConnectionScene extends Scene {
         const angle = fromAngle + turn * ease + CAR_HEADING_OFFSET;
 
         // 1. Move the model so its center is at the origin and it rests on y = 0
+        //    (raised by WHEEL_LIFT so the wheels show under it)
         // 2. Scale it to the right size   3. Rotate it   4. Move it to the cell
-        const centerMat = M4.translation(V3.create(
-            -(bounds.min[0] + bounds.max[0]) / 2,
-            -bounds.min[1],
-            -(bounds.min[2] + bounds.max[2]) / 2,
-        ));
+        const cx = (bounds.min[0] + bounds.max[0]) / 2;
+        const cz = (bounds.min[2] + bounds.max[2]) / 2;
+        const centerMat = M4.translation(V3.create(-cx, -bounds.min[1] + WHEEL_LIFT, -cz));
         const scaMat = M4.scale(V3.create(scale, scale, scale));
         const rotMat = M4.rotationY(angle);
         const traMat = M4.translation(V3.create(x, 0.03, z));
 
-        let transforms: Mat4 = centerMat;
-        transforms = M4.multiply(scaMat, transforms);
-        transforms = M4.multiply(rotMat, transforms);
-        transforms = M4.multiply(traMat, transforms);
+        // Placement shared by the body and its wheels
+        const carMat = M4.multiply(traMat, M4.multiply(rotMat, scaMat));
+        this.drawWithTransforms(object, M4.multiply(carMat, centerMat), viewProjectionMatrix);
 
-        this.drawWithTransforms(object, transforms, viewProjectionMatrix);
+        // Wheels: the wheel model has its axle along X and radius 1, so it is
+        // turned to point its axle across the car (Z) and scaled to size
+        const wheelBounds = modelBounds[WHEEL_MODEL];
+        const wheelThickness = wheelBounds.max[0] - wheelBounds.min[0];
+        const wheelRadius = (wheelBounds.max[1] - wheelBounds.min[1]) / 2;
+        const wheelShape = M4.multiply(
+            M4.rotationY(Math.PI / 2),
+            M4.scale(V3.create(WHEEL_WIDTH / wheelThickness,
+                               WHEEL_RADIUS / wheelRadius,
+                               WHEEL_RADIUS / wheelRadius)),
+        );
+        for (const [wx, wz] of WHEEL_POSITIONS) {
+            const place = M4.translation(V3.create(wx - cx, WHEEL_RADIUS, wz - cz));
+            const wheelMat = M4.multiply(carMat, M4.multiply(place, wheelShape));
+            this.drawWithTransforms(this.wheel, wheelMat, viewProjectionMatrix);
+        }
     }
 
     /*
