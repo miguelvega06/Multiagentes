@@ -51,7 +51,7 @@ const GREEN_LIGHT: [number, number, number, number] = [0.1, 1.0, 0.25, 1];
 // Height of the bulb and of the point light above the street
 const BULB_HEIGHT = 1.35;
 const POINT_LIGHT_HEIGHT = 1.0;
-export const MAX_POINT_LIGHTS = 32;  // must match the shaders
+export const MAX_POINT_LIGHTS = 64;  // must match the shaders
 
 /** Update a traffic light (model + bulb) to the given state. */
 function setTrafficLightState(key: string, green: boolean): void {
@@ -364,7 +364,7 @@ export async function getObstacles(
  * Updates the agent positions by sending a request to the agent server.
  */
 /*
- * Show the step and the number of cars in the header (#stats).
+ * Show the step and the number of cars (created, driving, arrived) in the header (#stats).
  * Cars only leave when they arrive, so the ones driving are spawned - arrived.
  */
 function showStats(result: { currentStep: number, running: boolean,
@@ -373,6 +373,7 @@ function showStats(result: { currentStep: number, running: boolean,
     if (!stats) return;
     const driving = result.carsSpawned - result.carsArrived;
     stats.textContent = `Paso ${result.currentStep} · ` +
+        `Coches creados: ${result.carsSpawned} · ` +
         `Coches circulando: ${driving} · Llegaron: ${result.carsArrived}` +
         (result.running ? "" : " · Terminó: la ciudad está llena");
 }

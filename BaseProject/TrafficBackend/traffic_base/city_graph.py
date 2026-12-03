@@ -153,9 +153,10 @@ class CityGraph:
         Based on the A* of Act 5.5: priority queue ordered by f = g + h.
         """
         def heuristic(cell):
-            # Chebyshev distance: never overestimates, even with the
-            # diagonal lane changes (one step can move 1 in x and 1 in y)
-            return max(abs(cell[0] - goal[0]), abs(cell[1] - goal[1]))
+            # Manhattan distance, as in Act 5.5. A lane change (diagonal)
+            # costs 1 + lane_change_cost, so it never costs less than the
+            # 2 that Manhattan counts for it
+            return abs(cell[0] - goal[0]) + abs(cell[1] - goal[1])
 
         open_list = [(heuristic(start), 0, start)]   # (f, g, cell)
         best_g = {start: 0}
