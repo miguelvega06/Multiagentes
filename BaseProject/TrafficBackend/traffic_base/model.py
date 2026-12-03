@@ -25,12 +25,16 @@ class CityModel(Model):
         self.traffic_lights = []
 
         # New cars are added at the spawn points every this many steps
-        self.spawn_interval = 2
+        self.spawn_interval = 1
         self.cars_spawned = 0
         self.cars_arrived = 0
+        # The simulation stops only after this many spawn attempts in a row
+        # add no car (one blocked attempt is just a momentary jam)
+        self.max_failed_spawns = 10
+        self.failed_spawns = 0
 
         # Load the map file. The map file is a text file where each character represents an agent.
-        with open("city_files/2024_base.txt") as baseFile:
+        with open("city_files/2026_base.txt") as baseFile:
             lines = baseFile.readlines()
             self.width = len(lines[0].strip())
             self.height = len(lines)
@@ -98,7 +102,12 @@ class CityModel(Model):
         """Advance the model by one step."""
         self.agents.shuffle_do("step")
 
-        # Every few steps add new cars. If none fits, the city is full: stop.
+        # Every few steps add new cars. If none fits several times in a row,
+        # the city is full: stop.
         if self.steps % self.spawn_interval == 0:
-            if self.spawn_cars() == 0:
-                self.running = False
+            if self.spawn_cars() > 0:
+                self.failed_spawns = 0
+            else:
+                self.failed_spawns += 1
+                if self.failed_spawns >= self.max_failed_spawns:
+                    self.running = False

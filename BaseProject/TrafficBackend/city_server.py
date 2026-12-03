@@ -3,6 +3,8 @@
 # Octavio Navarro. 2024
 
 import os
+import json
+import requests
 from pathlib import Path
 from flask import Flask, request, jsonify
 from flask_cors import CORS, cross_origin
@@ -15,6 +17,11 @@ width = 28
 height = 28
 cityModel = None
 currentStep = 0
+
+#CONTEST_URL = "http://localhost:5000/api/"
+CONTEST_YEAR = 2026          
+CONTEST_CLASSROOM = 322      
+CONTEST_TEAM = "Equipo 1"    
 
 # This application will be used to interact with WebGL
 app = Flask("Traffic example")
@@ -54,7 +61,7 @@ def initModel():
 @cross_origin()
 def getMap():
     """Return the city layout as rows of map symbols for the WebGL client."""
-    map_path = Path(__file__).parent / "city_files" / "2024_base.txt"
+    map_path = Path(__file__).parent / "city_files" / "2026_base.txt"
     with map_path.open(encoding="utf-8") as map_file:
         rows = [line.rstrip("\r\n") for line in map_file]
 
@@ -187,6 +194,34 @@ def updateModel():
         except Exception as e:
             print(e)
             return jsonify({"message": "Error during step."}), 500
+
+
+# This route sends the current results to the contest API
+@app.route("/sendAttempt", methods=["GET", "POST"])
+@cross_origin()
+def sendAttempt():
+    data = {
+        "year": CONTEST_YEAR,
+        "classroom": CONTEST_CLASSROOM,
+        "name": CONTEST_TEAM,
+        "current_cars": cityModel.cars_spawned - cityModel.cars_arrived,
+        "total_arrived": cityModel.cars_arrived,
+        "total_spawned": cityModel.cars_spawned,
+    }
+    headers = {"Content-Type": "application/json"}
+
+    try:
+        response = requests.post(CONTEST_URL + "validate_attempt",
+                                 data=json.dumps(data), headers=headers)
+        print("Request successful" if response.status_code == 200 else "Request failed",
+              "Status code:", response.status_code)
+        print("Response:", response.json())
+        return jsonify({"sent": data, "status": response.status_code,
+                        "response": response.json()})
+    except Exception as e:
+        # e.g. the contest server is not running
+        print("Could not send the attempt:", e)
+        return jsonify({"sent": data, "error": str(e)}), 502
 
 
 if __name__ == "__main__":

@@ -19,7 +19,7 @@ uniform float u_shininess;
 uniform int u_lightState;
 
 // Traffic light point lights (red / green), with distance attenuation
-#define MAX_POINT_LIGHTS 32
+#define MAX_POINT_LIGHTS 64
 uniform int u_numPointLights;
 uniform vec3 u_pointLightPosition[MAX_POINT_LIGHTS];
 uniform vec4 u_pointLightColor[MAX_POINT_LIGHTS];

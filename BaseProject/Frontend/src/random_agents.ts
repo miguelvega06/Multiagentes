@@ -50,7 +50,7 @@ const SKY_HORIZON_DAY = [0.7, 0.82, 0.95];
 const SKY_HORIZON_NIGHT = [0.04, 0.05, 0.11];
 const SKY_HORIZON_SUNSET = [0.95, 0.5, 0.25];
 const AMBIENT_DAY = [0.35, 0.35, 0.35];
-const AMBIENT_NIGHT = [0.08, 0.09, 0.16];
+const AMBIENT_NIGHT = [0.20, 0.20, 0.20];
 const SUN_DAY = [0.8, 0.8, 0.8];
 const SUN_SUNSET = [0.9, 0.55, 0.35];
 // Center of the city (x, z), the sun turns around it
