@@ -15,7 +15,9 @@ Compartir tu vehículo con otras personas. Aumentando la ocupación de los vehí
 Tomar las rutas menos congestionadas. Quizás no más las cortas, pero las rutas con menos tráfico. Más movilidad, menos consumo, menos contaminación.
 Que permita a los semáforos coordinar sus tiempos y, así, reducir la congestión de un cruce. O, quizás, indicar en qué momento un vehículo va a cruzar una intersección y que de esta forma, el semáforo puede determinar el momento y duración de la luz verde.
 
-En este repo copiamos las dos carpetas principales de lo usado en clase ara basarnos en ellas. Dentro de la carpeta de docs se encuentra el reporte, el link a la simulación y la justificación de IA.
+Nuestra solución resumida: Implementamos tomar las rutas menos congestionadas: cada coche planea su ruta con A* sumando costo al tráfico y a los semáforos en rojo, y la recalcula cada 3 pasos.
+
+En este repo copiamos las dos carpetas principales de lo usado en clase para basarnos en ellas. Dentro de la carpeta de docs se encuentra el reporte, el link a la simulación y la justificación de IA.
 
 Para correr la simulación se usa docker: docker compose up --build
 
