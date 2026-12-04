@@ -25,7 +25,7 @@ class CityModel(Model):
         self.traffic_lights = []
 
         # New cars are added at the spawn points every this many steps
-        self.spawn_interval = 1
+        self.spawn_interval = 10
         self.cars_spawned = 0
         self.cars_arrived = 0
         # The simulation stops only after this many spawn attempts in a row
